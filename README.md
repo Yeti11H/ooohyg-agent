@@ -26,8 +26,10 @@
 
 ### 开发工作流：从确认需求到可核验补丁
 
-工作流复用 Plan 与 ReAct。轻量模式只确认 Plan；完整模式依次确认 Intent、Spec 和 Plan。
-两种模式都固定基线提交，只有确认后才能写入任务自己的源码目录。运行状态和每版确认文档保存在本地。
+工作流复用 Plan 与 ReAct。轻量模式确认 Plan；完整分页样例默认将 Intent、Spec 和 Plan
+合并为一次人工确认。`--strict-approval` 对完整分页样例启用三次逐份确认。
+固定文档演示通过自动策略授权，其他未知范围不会因此获得写入权限。
+运行状态和每版文档保存在本地；审批绑定范围、基线、讨论和文档摘要。
 
 首版可执行范围是内置订单分页样例。离线脚本只替代模型决策，实际修改 Java 文件，并用本机
 JDK 编译、执行独立断言、生成 Git 补丁。公开 GitHub 导入是独立的只读入口，导入的仓库不执行构建、
@@ -43,16 +45,53 @@ $run = '复制上一步输出的 Run ID'
 java -jar $jar workflow answer $run 50
 ```
 
-检查 Intent，复制当前 `Confirmation token`；按同样步骤确认
-新出现的 Spec 和 Plan。每条命令可在新终端运行，`status` 会显示当前草案以及确认码。
+`answer` 明确采用上限 50、超限截断、导出不变的演示预设。检查 `approval.md`
+和 Intent、Spec、Plan 后，复制当前 `Confirmation token`：
 
 ```powershell
 java -jar $jar workflow status $run
 $token = '复制当前 Confirmation token'
 java -jar $jar workflow confirm $run $token
-# 重复确认 Spec 和 Plan，直到状态为 READY，再执行：
 java -jar $jar workflow execute $run
 ```
+
+也可以通过讨论逐项确认，普通讨论内容不会直接更改业务决定：
+
+```powershell
+java -jar $jar workflow start full order-list '订单翻页慢，担心影响导出'
+$run = '复制 Run ID'
+java -jar $jar workflow discuss $run '需要确认上限和导出影响'
+java -jar $jar workflow reply $run Q1 50
+java -jar $jar workflow reply $run Q2 clamp
+java -jar $jar workflow reply $run Q3 unchanged
+java -jar $jar workflow status $run
+$token = '复制 approval.md 的 Confirmation token'
+java -jar $jar workflow confirm $run $token
+java -jar $jar workflow execute $run
+```
+
+Q2 也可回答 `reject`、Q3 可回答 `include`，但当前演示无法执行这些决定；
+须用 `reply` 更正，不能通过审批扩大范围。追问默认离线生成；需要显式同时传入
+`--model=NAME --discuss-model` 才调用远程模型，失败时回退离线问题。
+讨论写入 `discussion.jsonl`，包含事件编号；修改讨论或上限后旧确认失效。
+如果记录已写入但草案尚未更新，执行 `discuss` 或 `reply` 重建草案。
+
+严格审批与固定文档样例：
+
+```powershell
+java -jar $jar workflow start full order-list '订单分页' --strict-approval
+$run = '复制 Run ID'
+java -jar $jar workflow answer $run 50
+# 按 status 提示分别确认 Intent、Spec、Plan，之后 execute。
+
+java -jar $jar workflow start full order-docs 'clarify-export-note'
+$run = '复制文档演示的 Run ID'
+java -jar $jar workflow execute $run
+```
+
+文档示例只替换内置仓库中的一行固定说明；运行前检查完整基线，执行后验证完整文件和补丁重放。
+不调用模型和 DSH，也不编译分页代码。已确认的分页任务如果重新 `answer $run 55`，
+必须重新查看并确认新整包；旧 token 和直接执行都会失败。旧格式任务继续使用原有确认流程。
 
 离线完整模式的第一个补丁刻意漏掉上限：旧排序检查通过，但请求 51 条的检查失败；返修后重新编译和验证
 默认 20 条、请求 49 / 50 / 51 条、非正数、顺序和导出。轻量模式记录检查结果，不自动返修。
@@ -70,7 +109,86 @@ java -jar $jar workflow execute $run
 
 公开仓库可用 `workflow import https://github.com/OWNER/REPO` 导入，随后用
 `workflow read <IMPORT_ID> README.md` 阅读选定提交上的文件。这里只支持标准公开 HTTPS 地址和小型仓库，
-不执行 Git hooks、子模块或仓库脚本。CLI 不支持私库、任意仓库补丁、新文件生成或自动发布。
+不执行 Git hooks、子模块或仓库脚本。该只读入口不支持私库。
+
+#### GitHub App：授权仓库与草稿 PR
+
+单人本机 CLI 可通过 GitHub App 访问安装时授权的公开或私有仓库，并在人工检查预览后创建草稿 PR。
+这条链路目前只支持替换一个已有 UTF-8 文本文件（原文件及新文件各不超过 128 KiB）。
+它不会自动运行仓库代码、测试或 DSH，也没有把内置订单示例执行器接到任意仓库。
+目前没有用户登录、租户隔离、密钥托管和多用户服务，不适合部署为多人产品。
+
+在 GitHub 创建 App，仓库权限设置 Contents 为 Read and write、Pull requests 为 Read and write，
+Metadata 保持只读；将 App 只安装到需要使用的仓库。记录 App ID 和 installation ID，下载私钥。
+GitHub 下载的 RSA 私钥可能是 PKCS#1 格式，需要在本机转换为 PKCS#8；私钥不要放进仓库或聊天：
+
+```powershell
+openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt -in C:\safe\app.pem -out C:\safe\app-pkcs8.pem
+$env:GITHUB_APP_ID = '<App ID>'
+$env:GITHUB_INSTALLATION_ID = '<installation ID>'
+$env:GITHUB_APP_PRIVATE_KEY_FILE = 'C:\safe\app-pkcs8.pem'
+java -jar $jar workflow github-repositories
+```
+
+先准备好替换后的本地文件，再生成预览。命令会读取已授权仓库的目标分支，保存基线提交和原文，
+输出完整原文、新文本及确认令牌，不会创建分支或 PR：
+
+```powershell
+java -jar $jar workflow github-prepare OWNER/REPO main README.md C:\safe\new-readme.md 'Update README'
+```
+
+检查终端内容及输出的预览文件，确认仓库、分支、文件和内容无误后，再使用该次输出的预览 ID 和令牌：
+
+```powershell
+java -jar $jar workflow github-publish <preview-id> <confirmation-token>
+```
+
+发布前若目标分支已变化，必须重新生成预览。发布操作创建新分支、提交单文件修改、创建草稿 PR，
+不会合并。预览保存在 `WORKFLOW_HOME/github-previews`，可能包含私有代码，请限制本地访问。
+如果创建分支后网络或 API 失败，命令会提示检查远端分支和 PR；请检查后再重试，避免重复创建。
+
+#### 受控任务闭环：订单分页到草稿 PR
+
+这条流程只支持不带 `--dsh` 的 `light order-list` 固定样例：Agent 在内置基线上修改订单查询的分页表达式，
+独立检查编译、默认值、上限边界、排序和导出，再连接到包含**完全相同基线文件**的 GitHub 测试仓库。
+它不是对任意仓库进行自主开发，也不执行目标仓库自身的构建或测试。
+
+准备一个只用于此演示的 GitHub 仓库，将以下命令生成的文件原样放到仓库中的
+`src/main/java/demo/orders/OrderQueries.java`，提交到目标分支。导出命令只创建新文件，不覆盖已有文件：
+
+```powershell
+java -jar $jar workflow github-fixture-source C:\safe\OrderQueries.java
+```
+
+创建并执行工作流。`scripted` 是离线模拟，省略 `--model` 即使用该模式；如需真实模型，
+按下文配置模型服务并在 `start` 后追加 `--model=模型名`。只有真实模型运行才能称为模型生成：
+
+```powershell
+java -jar $jar workflow start light order-list '给订单列表增加分页'
+# 使用上一步输出的 Run ID
+java -jar $jar workflow answer <run> 50
+# 检查输出的 Plan，使用其确认令牌
+java -jar $jar workflow confirm <run> <plan-token>
+java -jar $jar workflow execute <run>
+```
+
+检查 `acceptance.md` 和 `patch.diff` 后生成 GitHub 提案：
+
+```powershell
+java -jar $jar workflow github-run-prepare <run> OWNER/REPO main 'Add order list pagination'
+```
+
+该命令会重新独立编译和验收候选，并检查 GitHub 文件与内置基线完全一致。它输出两份文件正文、
+目标仓库、基线提交和确认令牌，不产生远程写入。确认后执行：
+
+```powershell
+java -jar $jar workflow github-run-publish <run> <preview-token>
+```
+
+发布前再次检查当前候选和运行独立验收；候选、上限或目标分支变化，以及任一验收失败都会阻断发布。
+成功时创建草稿 PR，不自动合并。验收日志存于对应 run 的 `github-validation-*` 目录；PR 描述会标注
+本次是离线模拟还是真实模型。通用的 `github-prepare/github-publish` 是人工提供文件的独立入口，
+不包含这条任务链路的验收门禁。
 
 可选外部服务需要显式开启：
 

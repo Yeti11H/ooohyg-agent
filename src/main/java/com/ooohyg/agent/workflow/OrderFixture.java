@@ -22,6 +22,7 @@ final class OrderFixture {
     static final String LIST = "order-list";
     static final String HISTORY = "order-history";
     static final String EXPORT = "export";
+    static final String DOCS = "order-docs";
     private static final String CHECKS = "OrderAcceptance.java";
     private static final String BASELINE = "return sorted(ids);";
     private static final String SOURCE_TEMPLATE = """
@@ -50,6 +51,13 @@ final class OrderFixture {
             `list` and `history` are interactive order query endpoints.
             `export` is a separate bulk operation and is outside these interactive rules.
             """;
+    static String originalNote() { return SOURCE_NOTE; }
+
+    static String updatedNote() {
+        return SOURCE_NOTE.replace(
+                "`export` is a separate bulk operation and is outside these interactive rules.",
+                "Bulk export is separate and does not use the interactive pagination rules.");
+    }
     private static final String ACCEPTANCE = """
             import demo.orders.OrderQueries;
             import java.util.List;
@@ -113,6 +121,34 @@ final class OrderFixture {
 
     private static String baseline(String scope) {
         return SOURCE_TEMPLATE.formatted(LIST.equals(scope) ? BASELINE : capped(50), BASELINE);
+    }
+
+    static String listBaseline() {
+        return baseline(LIST);
+    }
+
+    static Checks recheckListCandidate(Path evidenceRoot, int cap, String candidate)
+            throws IOException, InterruptedException {
+        String marker = "__APPROVED_IMPLEMENTATION__";
+        String template = candidateText(LIST, marker);
+        String[] parts = template.split(marker, -1);
+        if (!candidate.startsWith(parts[0]) || !candidate.endsWith(parts[1])) {
+            throw new IOException("Candidate changes content outside the approved method");
+        }
+        String implementation = candidate.substring(parts[0].length(), candidate.length() - parts[1].length());
+        var match = java.util.regex.Pattern.compile(
+                "return page\\(ids, limit == null \\? ([0-9]{1,10}) : (.{1,160})\\);").matcher(implementation);
+        if (!match.matches()) throw new IOException("Candidate is not an approved pagination expression");
+        Path source = Files.createDirectories(evidenceRoot.resolve("source").resolve(SOURCE).getParent());
+        WorkflowFiles.write(source.resolve("OrderQueries.java"), baseline(LIST));
+        var edit = new ScopedEdit(evidenceRoot.resolve("source"), LIST);
+        String arguments = WorkflowFiles.JSON.writeValueAsString(Map.of(
+                "defaultLimit", Long.parseLong(match.group(1)), "limitExpression", match.group(2)));
+        edit.execute(arguments);
+        if (!Files.readString(edit.target()).equals(candidate)) {
+            throw new IOException("Candidate could not be reproduced by the scoped editor");
+        }
+        return checks(evidenceRoot, LIST, cap, 0, edit);
     }
 
     private static String hashText(String text) {

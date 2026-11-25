@@ -18,6 +18,157 @@ class DevelopmentWorkflowTest {
     @TempDir Path home;
 
     @Test
+    void lowRiskDocumentRunCreatesOnlyFixedPatchWithoutModel() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store, name -> {
+            fail("Document run must not call a model");
+            return null;
+        });
+        assertEquals(Phase.READY, workflow.initialize(Mode.FULL, "clarify-export-note",
+                OrderFixture.DOCS, false, false, "scripted", 2, false, false).phase());
+        store.locked(workflow::execute);
+        String patch = Files.readString(store.dir.resolve("patch.diff"));
+        assertTrue(patch.contains("+Bulk export is separate"));
+        assertFalse(patch.contains(OrderFixture.SOURCE));
+        assertTrue(Files.readString(store.dir.resolve("acceptance.md")).contains("zero human confirmations"));
+    }
+
+    @Test
+    void lowRiskRejectsChangedBaseline() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "clarify-export-note", OrderFixture.DOCS, false, false, "scripted", 2, false, false);
+        Files.writeString(store.dir.resolve("source").resolve(OrderFixture.PROVENANCE), OrderFixture.originalNote() + "extra\n");
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.execute(state)));
+        assertFalse(Files.exists(store.dir.resolve("patch.diff")));
+    }
+
+    @Test
+    void invalidModelProposalCannotChangeDecisionsAndFallsBack() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store, name -> (messages, tools) ->
+                new LlmResponse("{\"questions\":[],\"cap\":70,\"scope\":\"export\",\"approved\":true}", null, "stop"));
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "test-model", 2, true, true);
+        store.locked(state -> workflow.discuss(state, "Please clarify export"));
+        store.locked(state -> {
+            assertNull(state.cap());
+            assertEquals(OrderFixture.LIST, state.scope());
+            assertTrue(state.approvals().isEmpty());
+        });
+        assertTrue(Files.readString(store.dir.resolve("discussion.jsonl")).contains("FALLBACK"));
+        assertTrue(Files.readString(store.document(Phase.INTENT)).contains("Pending Q1"));
+    }
+
+    @Test
+    void legacyJsonWithoutVersionRetainsIndividualGates() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "scripted");
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode)
+                WorkflowFiles.JSON.readTree(store.dir.resolve("run.json").toFile());
+        json.remove(List.of("workflowVersion", "strictApproval", "discussModel"));
+        WorkflowFiles.json(store.dir.resolve("run.json"), json);
+        store.locked(state -> {
+            assertNull(state.workflowVersion());
+            workflow.answer(state, 50);
+        });
+        confirm(workflow, store, Phase.INTENT);
+        confirm(workflow, store, Phase.SPEC);
+        confirm(workflow, store, Phase.PLAN);
+        store.locked(state -> assertEquals(Phase.READY, state.phase()));
+    }
+
+    @Test
+    void strictApprovalRequiresThreeSeparateConfirmations() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "scripted", 2, true, false);
+        store.locked(state -> workflow.answer(state, 50));
+        confirm(workflow, store, Phase.INTENT);
+        confirm(workflow, store, Phase.SPEC);
+        store.locked(state -> {
+            assertEquals(Phase.PLAN, state.phase());
+            assertThrows(IOException.class, () -> workflow.execute(state));
+        });
+        confirm(workflow, store, Phase.PLAN);
+        store.locked(state -> assertEquals(3, state.approvals().size()));
+    }
+
+    @Test
+    void mediumApprovalExecutesAndRejectsOldTokenAfterAnswerChanges() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "scripted", 2, false, false);
+        store.locked(state -> workflow.answer(state, 50));
+        String old = WorkflowFiles.hash(store.document(Phase.APPROVAL));
+        store.locked(state -> workflow.confirm(state, old));
+        store.locked(state -> workflow.answer(state, 55));
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.confirm(state, old)));
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.execute(state)));
+        confirm(workflow, store, Phase.APPROVAL);
+        store.locked(workflow::execute);
+        assertTrue(Files.readString(store.dir.resolve("patch.diff")).contains("Math.min(55, limit)"));
+    }
+
+    @Test
+    void mediumBundleRequiresOneConfirmationAndRejectsStaleDocuments() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "scripted", 2, false, false);
+        store.locked(state -> workflow.answer(state, 50));
+        store.locked(state -> {
+            assertEquals(Phase.APPROVAL, state.phase());
+            assertThrows(IOException.class, () -> workflow.confirm(state, WorkflowFiles.hash(store.document(Phase.PLAN))));
+            workflow.confirm(state, WorkflowFiles.hash(store.document(Phase.APPROVAL)));
+        });
+        store.locked(state -> {
+            assertEquals(Phase.READY, state.phase());
+            assertEquals(4, state.approvals().size());
+        });
+        Files.writeString(store.document(Phase.PLAN), "tampered");
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.execute(state)));
+        store.locked(state -> workflow.answer(state, 55));
+        store.locked(state -> assertEquals(Phase.APPROVAL, state.phase()));
+        assertTrue(Files.readString(store.document(Phase.SPEC)).contains("55"));
+    }
+
+    @Test
+    void modifiedDocumentArchiveAndInterruptedDiscussionBothBlockOldAuthorization() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Paginate", OrderFixture.LIST, false, false, "scripted", 2, false, false);
+        store.locked(state -> workflow.answer(state, 50));
+        store.locked(state -> workflow.confirm(state, WorkflowFiles.hash(store.document(Phase.APPROVAL))));
+        String version = WorkflowFiles.hash(store.document(Phase.SPEC));
+        Path archive = store.dir.resolve("documents").resolve("spec.md-" + version);
+        Files.writeString(archive, "tampered archive");
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.execute(state)));
+        WorkflowFiles.write(archive, Files.readString(store.document(Phase.SPEC)));
+        store.locked(state -> new Discussion(store.dir).add("USER", "MESSAGE", null, "new information"));
+        store.locked(state -> assertThrows(IOException.class, () -> workflow.execute(state)));
+        assertFalse(Files.exists(store.dir.resolve("patch.diff")));
+    }
+
+    @Test
+    void discussionRequiresExplicitSupportedDecisionsAndInvalidatesOldApprovals() throws Exception {
+        var store = RunStore.create(home);
+        var workflow = new DevelopmentWorkflow(home, store);
+        workflow.initialize(Mode.FULL, "Improve order list", OrderFixture.LIST, false, false, "scripted", 2, true, false);
+        store.locked(state -> workflow.discuss(state, "Concerned about export"));
+        store.locked(state -> workflow.reply(state, "Q1", "50"));
+        store.locked(state -> workflow.reply(state, "Q2", "reject"));
+        store.locked(state -> workflow.reply(state, "Q3", "unchanged"));
+        store.locked(state -> assertThrows(IOException.class,
+                () -> workflow.confirm(state, WorkflowFiles.hash(store.document(Phase.INTENT)))));
+        store.locked(state -> workflow.reply(state, "Q2", "clamp"));
+        assertTrue(Files.readString(store.document(Phase.INTENT)).contains("Concerned about export"));
+        confirm(workflow, store, Phase.INTENT);
+        store.locked(state -> new Discussion(store.dir).add("USER", "MESSAGE", null, "Late clarification"));
+        store.locked(state -> assertThrows(IOException.class,
+                () -> workflow.confirm(state, WorkflowFiles.hash(store.document(Phase.SPEC)))));
+    }
+
+    @Test
     void fullReplayRequiresApprovalsRepairsBoundaryAndPublishesScopedWiki() throws Exception {
         var store = RunStore.create(home);
         var workflow = new DevelopmentWorkflow(home, store);

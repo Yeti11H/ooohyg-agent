@@ -14,14 +14,15 @@ import java.util.UUID;
 
 final class RunStore {
     enum Mode { LIGHT, FULL }
-    enum Phase { CLARIFY, INTENT, SPEC, PLAN, READY, EXECUTING, NEEDS_INSPECTION, FINISHED, READ_ONLY }
+    enum Phase { CLARIFY, INTENT, SPEC, PLAN, APPROVAL, READY, EXECUTING, NEEDS_INSPECTION, FINISHED, READ_ONLY }
     record Approval(Phase phase, String version, String at) {}
     record State(Mode mode, Phase phase, String commit, String request, String scope,
                  boolean withWiki, Integer cap, List<PlanStep> steps, List<Approval> approvals,
-                 String executionBaseline, boolean dsh, String model) {
+                 String executionBaseline, boolean dsh, String model, Integer workflowVersion,
+                 boolean strictApproval, boolean discussModel) {
         State next(Phase phase, Integer cap, List<PlanStep> steps, List<Approval> approvals) {
             return new State(mode, phase, commit, request, scope, withWiki, cap, steps, approvals,
-                    executionBaseline, dsh, model);
+                    executionBaseline, dsh, model, workflowVersion, strictApproval, discussModel);
         }
 
         List<Approval> approve(String version) {
@@ -79,6 +80,7 @@ final class RunStore {
             case INTENT -> "intent.md";
             case SPEC -> "spec.md";
             case PLAN -> "plan.md";
+            case APPROVAL -> "approval.md";
             default -> throw new IllegalArgumentException("No document for " + phase);
         });
     }

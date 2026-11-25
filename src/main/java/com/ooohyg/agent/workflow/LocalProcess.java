@@ -3,6 +3,9 @@ package com.ooohyg.agent.workflow;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -52,21 +55,20 @@ final class LocalProcess {
     }
 
     private static boolean tooLarge(Path root) throws IOException {
-        long remaining = 40L * 1024 * 1024;
-        try (var paths = Files.walk(root)) {
-            var cursor = paths.iterator();
-            while (cursor.hasNext()) {
-                Path path = cursor.next();
-                if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    try {
-                        remaining -= Files.size(path);
-                    } catch (java.nio.file.NoSuchFileException ignored) {
-                        // Git can rename a temporary pack while a fetch is running.
-                    }
-                }
-                if (remaining < 0) return true;
+        long[] remaining = {40L * 1024 * 1024};
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) {
+                if (attributes.isRegularFile()) remaining[0] -= attributes.size();
+                return remaining[0] < 0 ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
             }
-        }
-        return false;
+
+            @Override
+            public FileVisitResult visitFileFailed(Path path, IOException error) throws IOException {
+                if (error instanceof java.nio.file.NoSuchFileException) return FileVisitResult.CONTINUE;
+                throw error;
+            }
+        });
+        return remaining[0] < 0;
     }
 }

@@ -11,11 +11,15 @@ final class AcceptanceReport {
         boolean reviewRequired = state.mode() == RunStore.Mode.FULL || state.dsh();
         String outcome = checksPassed && (!reviewRequired || last.review().status().equals("completed"))
                 ? "Awaiting human acceptance" : "Acceptance incomplete";
+        int confirmations = state.mode() == RunStore.Mode.LIGHT ? 1
+                : Integer.valueOf(2).equals(state.workflowVersion()) && !state.strictApproval() ? 1 : 3;
         var out = new StringBuilder("# ").append(outcome).append("\n\nMode: ").append(state.mode())
+                .append("\n\nHuman confirmations: ").append(confirmations)
                 .append("\n\nExecution: ").append(state.model().equals("scripted") ? "offline scripted fixture" : "configured model: " + state.model())
                 .append("\n\nPinned baseline: `").append(state.commit())
                 .append("`\n\nFinal patch: `patch.diff` SHA-256 `").append(last.patchSha256())
-                .append("`\n\nFinal DSH review: ").append(last.review().status())
+                .append(checksPassed ? "`\n\nPatch validation: independent checks passed" : "`\n\nPatch validation: NOT ACCEPTED; retained for inspection")
+                .append("\n\nFinal DSH review: ").append(last.review().status())
                 .append(" (").append(last.review().reason()).append(")\n\n");
         for (var round : rounds) {
             out.append("## Round ").append(round.number()).append("\n\nCandidate: `").append(round.candidate())
