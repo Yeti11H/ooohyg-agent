@@ -175,6 +175,6 @@ public final class ReactStrategy implements ExecutionStrategy {
         if (response.isPlainAnswer()) {
             return AgentResult.success(response.content(), StrategyType.REACT);
         }
-        return AgentResult.failure("Reached max steps without a final answer.", StrategyType.REACT);
+        return AgentResult.failure("Reached max steps without a final answer: wrap-up still requested a tool call.", StrategyType.REACT);
     }
 }
