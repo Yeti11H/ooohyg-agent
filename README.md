@@ -277,14 +277,24 @@ ExecutionStrategy strategy = new ReactStrategy(clientWithMemory, registry);
 ### 带长期记忆的 ReAct
 
 ```java
-// 用户自己实现 LongTermMemory（可复用 EmbeddingClient + VectorStore）
-LongTermMemory longTermMemory = new YourVectorLongTermMemory(embedder, store);
+// 长期记忆有两种落地方式，按需选一种（两者不是同一套东西）：
+
+// (a) 向量库：adapter 已提供参考实现，检索侧接 MemoryRecallTool
+LongTermMemory longTermMemory = new VectorLongTermMemory(embedder, store);
 
 ToolRegistry registry = new DefaultToolRegistry(List.of(
         new EchoTool(),
         new RetrievalTool(embedder, store),
-        new MemoryRecallTool(longTermMemory),
-        new MemoryRememberTool(longTermMemory)
+        new MemoryRecallTool(longTermMemory)
+));
+
+// (b) Markdown 文件库：记忆以带 frontmatter 的 .md 落盘，写入侧是 MemorySaveTool
+//     （它是独立工具，不是 LongTermMemory 实现，不与 (a) 混用）
+Path memoryRoot = Path.of("C:/safe/memory");
+MemoryContext memoryContext = MemoryContext.of(memoryRoot);
+
+ToolRegistry fileRegistry = new DefaultToolRegistry(List.of(
+        new MemorySaveTool(memoryRoot, memoryContext)
 ));
 ```
 
