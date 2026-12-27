@@ -423,11 +423,16 @@ core 被打包进任何项目时，不应拖上这些框架。具体技术实现
 - **RAG 能力**：`EmbeddingClient` / `VectorStore` / `Document` / `SearchResult` / `InMemoryVectorStore` / `RetrievalTool`
 - **记忆系统**：短期记忆装饰器 + 长期记忆接口 + Tool 包装器
 - **日志**：`BaseAgent` 与三个策略均带 SLF4J 日志，携带 `executionId`
+- **端到端冒烟测试**：`AgentFrameworkSmokeTest` / `MemoryRetrievalSmokeTest` 覆盖 ReAct / Plan / Reflexion
+  的完整执行链路与记忆检索；两者是纯 `main` 方法，CI 通过 `exec-maven-plugin` 以子进程方式执行
+- **开发工作流**：`workflow` 命令支持 Intent / Spec / Plan 三段确认，可产出 Git 补丁与草稿 PR
 
 ### 未完成
 
-- **adapter 模块**：真实 `LlmClient` 实现、`EmbeddingClient` 实现、`VectorStore` 实现
-- **端到端测试**：目前还没有跑通整套拼装的集成测试
+- **adapter 模块的线上实现**：现有 adapter（`RuleBasedLlmClient` / `HashEmbeddingClient` /
+  `VectorLongTermMemory` / `KeywordEvaluator` / `LinePlanParser` / `AddTool`）均为**离线参考实现**，
+  不接任何外部服务；接真实模型、Embedding 与向量库仍需自行实现 `LlmClient` /
+  `EmbeddingClient` / `VectorStore` 三个接口
 - **沙箱**：进程隔离、资源限制（等出现代码执行工具需求）
 - **任务恢复**：Checkpoint 与状态重放（等出现长任务需求）
 - **可靠事件处理**：事件模型与发布 / 订阅（等出现订阅方）
@@ -450,4 +455,4 @@ core 被打包进任何项目时，不应拖上这些框架。具体技术实现
 
 ## 许可证
 
-（待补充）
+[Apache License 2.0](LICENSE)
