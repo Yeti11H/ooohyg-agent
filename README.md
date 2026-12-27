@@ -307,29 +307,52 @@ AgentResult result = agent.run("帮我完成一个复杂任务");
 src/main/java/com/ooohyg/agent/
 ├── core/                             核心层：只定义接口、领域模型、状态机
 │   ├── base/                         AgentState, BaseAgent
-│   ├── execution/                    ExecutionId, AgentContext, ExecutionStatus
+│   ├── execution/                    ExecutionId, AgentContext,
+│   │                                 DefaultAgentContext, ExecutionStatus
 │   ├── message/                      Message, MessageRole, ToolCall
 │   ├── capability/                   能力接口与数据载体
 │   │   ├── llm/                      LlmClient, LlmResponse
 │   │   ├── tool/                     Tool, ToolDefinition, ToolResult,
-│   │   │                             ToolRegistry, DefaultToolRegistry
-│   │   │   └── builtin/              EchoTool
+│   │   │                             ToolRegistry, DefaultToolRegistry,
+│   │   │                             CapabilityKind, Decision,
+│   │   │                             PermissionDecider, EchoTool
 │   │   ├── retrieval/                Document, SearchResult,
 │   │   │                             EmbeddingClient, VectorStore,
 │   │   │                             InMemoryVectorStore, RetrievalTool
-│   │   └── memory/                   ShortTermMemory, MemoryAwareLlmClient,
-│   │                                 LongMemoryRecord, LongMemorySearchResult,
-│   │                                 LongTermMemory, MemoryRecallTool,
-│   │                                 MemoryRememberTool
-│   ├── strategy/                     StrategyType, ExecutionStrategy
+│   │   ├── memory/                   ShortTermMemory, MemoryAwareLlmClient,
+│   │   │                             LongMemoryRecord, LongMemorySearchResult,
+│   │   │                             LongTermMemory, MemoryRecallTool,
+│   │   │                             MemorySaveTool, MemoryContext,
+│   │   │                             MemoryEntry, MemoryInjector,
+│   │   │                             MemorySelector
+│   │   ├── context/                  CompressionAwareLlmClient,
+│   │   │                             CompressionContext, CompressionRule,
+│   │   │                             CompressionStrategy, CompressionTrigger,
+│   │   │                             FullCompactStrategy,
+│   │   │                             ReadTimeProjectionStrategy,
+│   │   │                             ToolResultClearingStrategy,
+│   │   │                             ToolResultSpillStrategy
+│   │   ├── search/                   FileSearchTool, FileSearchScope,
+│   │   │                             SearchContext, FileReadTool,
+│   │   │                             FileGlobTool, FileGrepTool
+│   │   └── agent/                    SubAgentRegistry, SubAgentDefinition,
+│   │                                 DefaultSubAgentRegistry, SubAgentTool
 │   ├── result/                       AgentResult
 │   └── exception/                    AgentException
-└── strategy/                         三个策略的具体实现
-    ├── react/                        ReactState, ReactStrategy
-    ├── plan/                         PlanState, PlanStep, PlanParser,
-    │                                 PlanAndExecuteStrategy
-    └── reflexion/                    ReflexionState, EvaluationResult,
-                                      Evaluator, ReflexionStrategy
+├── strategy/                         三个策略的具体实现
+│   ├── ExecutionStrategy, StrategyType
+│   ├── react/                        ReactState, ReactStrategy
+│   ├── plan/                         PlanState, PlanStep, PlanParser,
+│   │                                 PlanAndExecuteStrategy
+│   └── reflexion/                    ReflexionState, EvaluationResult,
+│                                     Evaluator, ReflexionStrategy
+├── adapter/                          离线参考实现，不接任何外部服务
+│                                     RuleBasedLlmClient, HashEmbeddingClient,
+│                                     VectorLongTermMemory, KeywordEvaluator,
+│                                     LinePlanParser, AddTool
+├── demo/                             AllModulesDemo
+└── workflow/                         开发工作流：Intent / Spec / Plan 确认、
+                                      审批令牌、草稿 PR 与运行记录
 ```
 
 **依赖方向**：`strategy → core`，`core` 不反向依赖任何策略。core 内的数据类不依赖行为类。
